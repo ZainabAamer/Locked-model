@@ -44,6 +44,23 @@ TIER_ACTION = {
 }
 BASELINE_TIER = "strong"
 
+# Phone-use deposit from Williams-Buttari et al., Behavior Modification (2023):
+# $20 at risk in each 5-weekday phase, so $4 at the heavy center and $0 at the
+# light center before the minimum bet is applied.
+PHONE_DEPOSIT_DAILY = 4.0
+SCREEN_FEATURE = 1
+
+# Minimum bet. Every segment's recommended wager is at least this amount.
+MINIMUM_BET = 1
+
+# Caps are whole dollars and inverse to screen time. The light center is
+# $15. The heavy center is $8, which is more than $3 above its $4 wager.
+# MIN_CAP_GAP is 4 because a whole-dollar cap has to clear the wager by
+# more than $3.
+CAP_AT_HEAVY = 8
+CAP_AT_LIGHT = 15
+MIN_CAP_GAP = 4
+
 ROOT = Path(__file__).resolve().parent
 DATA_PATH = ROOT / "data" / "locked_screentime_full.csv"
 OUTPUT_DIR = ROOT / "outputs"
@@ -154,22 +171,57 @@ def save_baseline_chart(path, baseline_wcss, v1_wcss, selected_k):
     plt.close(fig)
 
 
-def recommend_intervention(new_user, scaler, model, names, tiers):
+def stake_for_screen_hours(screen_hours, centers_original):
+    """Recommended wager and cap from the segment's screen-on center.
+
+    The recommended wager rises with screen time, then is rounded to a
+    whole dollar and raised to the minimum bet. The cap is inverse to
+    screen time and is also a whole dollar. The heavy center gets
+    CAP_AT_HEAVY. The light center gets CAP_AT_LIGHT. The cap is then
+    raised so it is more than $3 above the recommended wager.
+    """
+    screen_hours = float(screen_hours)
+    screen_centers = centers_original[:, SCREEN_FEATURE]
+    light_hours = float(screen_centers.min())
+    heavy_hours = float(screen_centers.max())
+    span = heavy_hours - light_hours
+    if span <= 0:
+        raw_wager = 0.0
+        raw_cap = float(CAP_AT_HEAVY)
+    else:
+        raw_wager = PHONE_DEPOSIT_DAILY * max(0.0, screen_hours - light_hours) / span
+        risk_drop = (heavy_hours - screen_hours) / span
+        raw_cap = CAP_AT_HEAVY + (CAP_AT_LIGHT - CAP_AT_HEAVY) * risk_drop
+    recommended_wager = max(MINIMUM_BET, int(round(raw_wager)))
+    wager_cap = max(recommended_wager + MIN_CAP_GAP, int(round(raw_cap)))
+    return recommended_wager, wager_cap
+
+
+def recommend_intervention(new_user, scaler, model, names, tiers, centers_original):
     row = pd.DataFrame([{feature: new_user[feature] for feature in FEATURES}])
     scaled = scaler.transform(row)
     cluster = int(model.predict(scaled)[0])
     tier = tiers[cluster]
+    screen_hours = float(centers_original[cluster, SCREEN_FEATURE])
+    recommended_wager, wager_cap = stake_for_screen_hours(screen_hours, centers_original)
     return {
         "input": {feature: new_user[feature] for feature in FEATURES},
         "cluster": cluster,
         "segment": names[cluster],
         "tier": tier,
         "action": TIER_ACTION[tier],
+        "segment_screen_hours": screen_hours,
+        "recommended_wager": recommended_wager,
+        "wager_cap": wager_cap,
     }
 
 
 def money(amount):
     return f"${amount:.2f}"
+
+
+def whole_money(amount):
+    return f"${int(amount)}"
 
 
 def main():
@@ -214,7 +266,7 @@ def main():
     dollar_savings = baseline_cost - v1_cost
     dollar_savings_pct = dollar_savings / baseline_cost * 100
 
-    decision = recommend_intervention(EXAMPLE_USER, scaler, model, names, tiers)
+    decision = recommend_intervention(EXAMPLE_USER, scaler, model, names, tiers, centers_original)
 
     OUTPUT_DIR.mkdir(exist_ok=True)
     save_elbow(
@@ -271,6 +323,7 @@ def main():
         center = centers_original[cluster]
         train_n = int((train_labels == cluster).sum())
         test_n = int((test_labels == cluster).sum())
+        recommended_wager, wager_cap = stake_for_screen_hours(center[SCREEN_FEATURE], centers_original)
         print(
             f"  cluster {cluster}: {names[cluster]}"
             f" | app_usage_min={center[0]:.2f}"
@@ -280,6 +333,8 @@ def main():
             f" test {test_n} ({test_n / len(test_X) * 100:.2f}%)"
             f" | tier={tiers[cluster]}"
             f" | action={TIER_ACTION[tiers[cluster]]}"
+            f" | recommended_wager={whole_money(recommended_wager)}"
+            f" cap={whole_money(wager_cap)}"
         )
     print()
     print("example new user")
@@ -288,6 +343,12 @@ def main():
     print(f"  predicted cluster: {decision['cluster']}")
     print(f"  predicted segment: {decision['segment']}")
     print(f"  recommended action: {decision['action']}")
+    print(f"  segment screen-on hours: {decision['segment_screen_hours']:.2f}")
+    print(f"  recommended wager: {whole_money(decision['recommended_wager'])}")
+    print(f"  wager cap: {whole_money(decision['wager_cap'])}")
+    print()
+    print("minimum bet")
+    print(f"  every user: {whole_money(MINIMUM_BET)}")
     print()
     print("hypothetical cost assumptions (not real Locked costs)")
     print(f"  light intervention: {money(TIER_COST['light'])} per user")
