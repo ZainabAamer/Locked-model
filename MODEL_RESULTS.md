@@ -94,13 +94,21 @@ Light users are near 2 hours of screen-on time. Moderate users are near 6 hours.
 
 ## F. Decision rule
 
-`recommend_intervention(new_user)` scales the three usage values with the training scaler, assigns the nearest training center, and returns the segment and action.
+`recommend_intervention(new_user)` scales the three usage values with the training scaler, assigns the nearest training center, and returns the segment, action, recommended wager, and wager cap.
 
-| Segment | Action |
-|---|---|
-| Light Users | Light reminder and basic accountability |
-| Moderate Users | Structured screen-time goal and notification |
-| Heavy Users | Stronger commitment intervention with a financial-stake recommendation |
+The recommended wager uses the phone-use deposit in Williams-Buttari et al., Behavior Modification (2023): $4 at the heavy center and $0 at the light center before rounding. Centers in between are linear in the extra screen-on hours. The result is rounded to a whole dollar, then raised to the minimum bet.
+
+## Minimum bet
+
+Every user has a minimum bet of $1. A segment whose scaled wager rounds below $1 is set to $1.
+
+The cap is inverse to screen time, because the heavy segment is the higher-risk group. The light center is capped at $15 and the heavy center at $8. A center in between is linear between those two amounts, then rounded to a whole dollar. Every cap is more than $3 above that segment’s recommended wager.
+
+| Segment | Action | Recommended wager | Cap |
+|---|---|---|---|
+| Light Users | Light reminder and basic accountability | $1 | $15 |
+| Moderate Users | Structured screen-time goal and notification | $2 | $12 |
+| Heavy Users | Stronger commitment intervention with a financial-stake recommendation | $4 | $8 |
 
 ## G. Example new-user decision
 
@@ -109,6 +117,9 @@ Input: app usage 480 minutes, screen-on time 8.0 hours, 75 apps installed.
 - Predicted cluster: 1
 - Predicted segment: Heavy Users
 - Action: Stronger commitment intervention with a financial-stake recommendation
+- Segment screen-on hours: 10.03
+- Recommended wager: $4
+- Wager cap: $8
 
 ## H. Baseline vs V1 value calculation
 
